@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>3D игра с палкой и предметами</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Minecraft', Arial, sans-serif;
+        }
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0,0,0,0.7);
+            color: white;
+            padding: 15px 25px;
+            border-radius: 10px;
+            border: 2px solid #8b8b8b;
+            pointer-events: none;
+            z-index: 10;
+            text-shadow: 2px 2px 0 #3f3f3f;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            max-width: 300px;
+        }
+        #info h3 {
+            margin: 0 0 10px 0;
+            color: #ffffa0;
+            border-bottom: 1px solid #aaa;
+        }
+        #info p {
+            margin: 5px 0;
+        }
+        #comparison {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.8);
+            color: #fff;
+            padding: 15px 30px;
+            border-radius: 40px;
+            border: 2px solid #ffaa00;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 2px 2px 0 #3f3f3f;
+            box-shadow: 0 0 30px #ffaa00;
+            z-index: 10;
+            white-space: nowrap;
+        }
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 20px;
+            height: 20px;
+            transform: translate(-50%, -50%);
+            border-radius: 50%;
+            background: rgba(255,255,255,0.5);
+            border: 2px solid white;
+            box-shadow: 0 0 10px black;
+            z-index: 5;
+            pointer-events: none;
+        }
+        #controls-note {
+            position: absolute;
+            bottom: 10px;
+            right: 10px;
+            color: rgba(255,255,255,0.5);
+            background: rgba(0,0,0,0.3);
+            padding: 5px 10px;
+            border-radius: 5px;
+            font-size: 12px;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <div id="info">
+        <h3>🔍 Осмотр предмета</h3>
+        <p id="item-name">Нет предмета</p>
+        <p id="item-value">-</p>
+    </div>
+    <div id="comparison" style="display: none;">✨ Сравнение ✨</div>
+    <div id="crosshair"></div>
+    <div id="controls-note">WASD — движение | Мышь — поворот | ЛКМ — взаимодействие</div>
+
+    <!-- Подключаем Three.js -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.128.0/build/three.module.js"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // --- Настройка сцены, камеры, рендерера ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB); // голубое небо
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 2, 5); // начальная позиция (рост игрока ~2)
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true; // включим тени для красоты
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // --- Освещение ---
+        // Солнечный свет
+        const sunLight = new THREE.DirectionalLight(0xfff5d1, 1.2);
+        sunLight.position.set(20, 30, 10);
+        sunLight.castShadow = true;
+        sunLight.receiveShadow = true;
+        sunLight.shadow.mapSize.width = 1024;
+        sunLight.shadow.mapSize.height = 1024;
+        const d = 30;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        sunLight.shadow.camera.near = 1;
+        sunLight.shadow.camera.far = 50;
+        scene.add(sunLight);
+
+        // Фоновый свет
+        const ambientLight = new THREE.AmbientLight(0x404060);
+        scene.add(ambientLight);
+
+        // --- Бесконечное зелёное поле ---
+        // Большая плоскость с травяной текстурой (создадим простую шахматную для имитации травы)
+        const groundGeometry = new THREE.PlaneGeometry(200, 200);
+        const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x3a9e3a, roughness: 0.8, emissive: 0x000000 });
+        const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+        ground.rotation.x = -Math.PI / 2;
+        ground.position.y = 0;
+        ground.receiveShadow = true;
+        ground.castShadow = false;
+        scene.add(ground);
+
+        // Добавим немного текстуры травы в виде случайных частиц (чтобы не было скучно)
+        const grassParticles = new THREE.BufferGeometry();
+        const particleCount = 5000;
+        const positions = new Float32Array(particleCount * 3);
+        for (let i = 0; i < particleCount; i++) {
+            const x = (Math.random() - 0.5) * 200;
+            const z = (Math.random() - 0.5) * 200;
+            positions[i*3] = x;
+            positions[i*3+1] = 0.05; // чуть выше земли
+            positions[i*3+2] = z;
+        }
+        grassParticles.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        const grassMaterial = new THREE.PointsMaterial({ color: 0x5a9e5a, size: 0.15 });
+        const grass = new THREE.Points(grassParticles, grassMaterial);
+        scene.add(grass);
+
+        // --- Создаём палку (как в Minecraft) и крепим к камере ---
+        const stickGroup = new THREE.Group();
+        
+        // Основная часть палки (цилиндр)
+        const stickCylinder = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.08, 0.08, 1.2, 8),
+            new THREE.MeshStandardMaterial({ color: 0x8B5A2B, roughness: 0.7 })
+        );
+        stickCylinder.position.set(0.3, -0.3, -0.5); // смещение вправо и вниз, чтобы имитировать руку
+        stickCylinder.rotation.z = 0.2; // немного наклоняем
+        stickCylinder.rotation.x = 0.3;
+        stickCylinder.castShadow = true;
+        stickCylinder.receiveShadow = true;
+        stickGroup.add(stickCylinder);
+
+        // Наконечник палки (можно сделать как расширение)
+        const stickTip = new THREE.Mesh(
+            new THREE.ConeGeometry(0.12, 0.3, 8),
+            new THREE.MeshStandardMaterial({ color: 0xA0522D })
+        );
+        stickTip.position.set(0.4, -0.9, -0.7); // продолжение
+        stickTip.rotation.z = 0.2;
+        stickTip.rotation.x = 0.3;
+        stickTip.castShadow = true;
+        stickTip.receiveShadow = true;
+        stickGroup.add(stickTip);
+
+        camera.add(stickGroup); // прикрепляем к камере
+        scene.add(camera); // камера уже добавлена? нет, нужно добавить в сцену, но camera уже часть сцены? добавим
+
+        // --- Генерация случайных предметов на поле ---
+        const items = [];
+        const itemCount = 30;
+        const names = ['Камень', 'Дерево', 'Железо', 'Золото', 'Алмаз', 'Изумруд', 'Уголь', 'Красный камень', 'Лазурит', 'Кварц'];
+        const colors = [0x808080, 0x8B4513, 0xC0C0C0, 0xFFD700, 0x00FFFF, 0x50C878, 0x2F4F4F, 0xFF4500, 0x4169E1, 0xFFFFFF];
+
+        function createItem(name, color, pos) {
+            const geometry = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+            const material = new THREE.MeshStandardMaterial({ color: color, emissive: 0x222222 });
+            const cube = new THREE.Mesh(geometry, material);
+            cube.position.copy(pos);
+            cube.castShadow = true;
+            cube.receiveShadow = true;
+            
+            // Добавим случайный поворот
+            cube.rotation.y = Math.random() * Math.PI;
+            
+            // Храним данные предмета прямо в объекте
+            cube.userData = {
+                name: name,
+                value: Math.floor(Math.random() * 10) + 1, // ценность 1-10
+                color: color
+            };
+            
+            scene.add(cube);
+            return cube;
+        }
+
+        // Размещаем предметы на поле в случайных местах (но не слишком близко к старту)
+        for (let i = 0; i < itemCount; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const radius = 5 + Math.random() * 15; // от 5 до 20 блоков от центра
+            const x = Math.cos(angle) * radius;
+            const z = Math.sin(angle) * radius;
+            const y = 0.4; // высота предмета (половина высоты куба)
+            
+            const idx = Math.floor(Math.random() * names.length);
+            const item = createItem(names[idx], colors[idx], new THREE.Vector3(x, y, z));
+            items.push(item);
+        }
+
+        // Добавим несколько предметов вдалеке для эффекта бесконечности
+        for (let i = 0; i < 20; i++) {
+            const x = (Math.random() - 0.5) * 180;
+            const z = (Math.random() - 0.5) * 180;
+            if (Math.abs(x) < 10 && Math.abs(z) < 10) continue; // избегаем центра
+            const y = 0.4;
+            const idx = Math.floor(Math.random() * names.length);
+            const item = createItem(names[idx], colors[idx], new THREE.Vector3(x, y, z));
+            items.push(item);
+        }
+
+        // --- Управление от первого лица (Pointer Lock) ---
+        const velocity = new THREE.Vector3();
+        const direction = new THREE.Vector3();
+        const moveSpeed = 0.1;
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        
+        // Обработка клавиш
+        document.addEventListener('keydown', (e) => {
+            switch(e.code) {
+                case 'KeyW': moveForward = true; break;
+                case 'KeyA': moveLeft = true; break;
+                case 'KeyS': moveBackward = true; break;
+                case 'KeyD': moveRight = true; break;
+            }
+        });
+        document.addEventListener('keyup', (e) => {
+            switch(e.code) {
+                case 'KeyW': moveForward = false; break;
+                case 'KeyA': moveLeft = false; break;
+                case 'KeyS': moveBackward = false; break;
+                case 'KeyD': moveRight = false; break;
+            }
+        });
+
+        // Pointer Lock для мыши
+        renderer.domElement.addEventListener('click', () => {
+            renderer.domElement.requestPointerLock();
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (document.pointerLockElement === renderer.domElement) {
+                camera.rotation.y -= e.movementX * 0.002;
+                camera.rotation.x -= e.movementY * 0.002;
+                // Ограничиваем вращение по вертикали
+                camera.rotation.x = Math.max(-Math.PI/2, Math.min(Math.PI/2, camera.rotation.x));
+            }
+        });
+
+        // --- Raycaster для взаимодействия с предметами ---
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2(); // центр экрана
+
+        let lastSelectedItem = null; // последний кликнутый предмет для сравнения
+        let currentItem = null; // предмет, на который смотрим
+
+        // Клик левой кнопкой мыши
+        renderer.domElement.addEventListener('click', (e) => {
+            if (!document.pointerLockElement) return; // если не захвачена мышь, не обрабатываем
+
+            if (currentItem) {
+                // Производим сравнение или осмотр
+                handleItemInteraction(currentItem);
+            }
+        });
+
+        function handleItemInteraction(item) {
+            // Отображаем информацию о текущем предмете
+            document.getElementById('item-name').textContent = `${item.userData.name}`;
+            document.getElementById('item-value').textContent = `Ценность: ${item.userData.value}`;
+
+            // Сравнение с предыдущим
+            if (lastSelectedItem && lastSelectedItem !== item) {
+                const lastVal = lastSelectedItem.userData.value;
+                const currVal = item.userData.value;
+                let comparisonText = '';
+                if (currVal > lastVal) {
+                    comparisonText = `${item.userData.name} (${currVal}) > ${lastSelectedItem.userData.name} (${lastVal}) — лучше!`;
+                } else if (currVal < lastVal) {
+                    comparisonText = `${item.userData.name} (${currVal}) < ${lastSelectedItem.userData.name} (${lastVal}) — хуже!`;
+                } else {
+                    comparisonText = `${item.userData.name} (${currVal}) = ${lastSelectedItem.userData.name} (${lastVal}) — равны!`;
+                }
+                document.getElementById('comparison').style.display = 'block';
+                document.getElementById('comparison').textContent = '⚔️ ' + comparisonText + ' ⚔️';
+                
+                // Убираем сообщение через 3 секунды
+                setTimeout(() => {
+                    document.getElementById('comparison').style.display = 'none';
+                }, 3000);
+            } else if (lastSelectedItem && lastSelectedItem === item) {
+                // Если кликнули тот же предмет, показываем повторно
+                document.getElementById('comparison').style.display = 'block';
+                document.getElementById('comparison').textContent = `🔄 Снова ${item.userData.name} (${item.userData.value})`;
+                setTimeout(() => {
+                    document.getElementById('comparison').style.display = 'none';
+                }, 2000);
+            }
+
+            // Обновляем последний выбранный предмет
+            lastSelectedItem = item;
+        }
+
+        // --- Анимация и обновление ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Движение камеры (WASD)
+            direction.set(0, 0, 0);
+            if (moveForward) direction.z -= 1;
+            if (moveBackward) direction.z += 1;
+            if (moveLeft) direction.x -= 1;
+            if (moveRight) direction.x += 1;
+            direction.normalize();
+
+            // Преобразуем направление относительно поворота камеры
+            if (moveForward || moveBackward || moveLeft || moveRight) {
+                velocity.x = direction.x * moveSpeed;
+                velocity.z = direction.z * moveSpeed;
+                camera.translateX(velocity.x);
+                camera.translateZ(velocity.z);
+            }
+
+            // Ограничим движение, чтобы не улететь за край поля (но поле большое)
+            camera.position.x = Math.max(-95, Math.min(95, camera.position.x));
+            camera.position.z = Math.max(-95, Math.min(95, camera.position.z));
+
+            // Raycaster для определения предмета под прицелом
+            // Центр экрана в нормализованных координатах
+            mouse.set(0, 0);
+            raycaster.setFromCamera(mouse, camera);
+            
+            const intersects = raycaster.intersectObjects(items);
+            
+            if (intersects.length > 0) {
+                // Нашли ближайший предмет
+                const hitItem = intersects[0].object;
+                if (currentItem !== hitItem) {
+                    currentItem = hitItem;
+                    // Подсветка: убираем подсветку с предыдущего
+                    items.forEach(item => {
+                        item.material.emissive.setHex(0x000000);
+                    });
+                    // Подсвечиваем текущий
+                    hitItem.material.emissive.setHex(0x333333);
+                }
+            } else {
+                if (currentItem) {
+                    currentItem.material.emissive.setHex(0x000000);
+                    currentItem = null;
+                    document.getElementById('item-name').textContent = 'Нет предмета';
+                    document.getElementById('item-value').textContent = '-';
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        animate();
+
+        // --- Обработка изменения размера окна ---
+        window.addEventListener('resize', onWindowResize, false);
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // --- Добавим небольшие облака для атмосферы (опционально) ---
+        function createCloud() {
+            const cloudGroup = new THREE.Group();
+            const geo = new THREE.SphereGeometry(1, 8, 8);
+            const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
+            const p1 = new THREE.Mesh(geo, mat); p1.scale.set(2, 0.6, 1); p1.position.set(0, 0, 0); cloudGroup.add(p1);
+            const p2 = new THREE.Mesh(geo, mat); p2.scale.set(1.5, 0.6, 1.2); p2.position.set(1.2, 0.3, 0.3); cloudGroup.add(p2);
+            const p3 = new THREE.Mesh(geo, mat); p3.scale.set(1.5, 0.6, 1.2); p3.position.set(-1.2, 0.3, -0.3); cloudGroup.add(p3);
+            return cloudGroup;
+        }
+
+        for (let i = 0; i < 8; i++) {
+            const cloud = createCloud();
+            cloud.position.set((Math.random() - 0.5) * 150, 15 + Math.random() * 10, (Math.random() - 0.5) * 150);
+            scene.add(cloud);
+        }
+
+        // Добавим солнце (яркий источник)
+        const sunSphere = new THREE.Mesh(
+            new THREE.SphereGeometry(1.5, 16, 16),
+            new THREE.MeshBasicMaterial({ color: 0xffdd88 })
+        );
+        sunSphere.position.set(50, 40, 30);
+        scene.add(sunSphere);
+    </script>
+</body>
+</html>
